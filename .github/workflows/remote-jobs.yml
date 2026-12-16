@@ -1,12 +1,13 @@
-name: Daily Remote Jobs Scan
+name: Remote Jobs Scan
 
+# Runs every hour. No issues, no emails: new ads are written to inbox/ in this repo
+# and read in the Claude chat. Only ads not reported before are kept.
 on:
   schedule:
-    - cron: "17 20 * * *"
+    - cron: "7 * * * *"
   workflow_dispatch: {}
 
 permissions:
-  issues: write
   contents: write
 
 jobs:
@@ -27,25 +28,20 @@ jobs:
 
       - name: Run remote jobs scan
         env:
-          MAX_AGE_HOURS: ${{ github.event_name == 'workflow_dispatch' && '240' || '40' }}
+          # hourly run; 30h window so a missed run loses nothing (dedupe keeps repeats out)
+          MAX_AGE_HOURS: "30"
         run: python remote_jobs.py
 
-      - name: Create GitHub Issue with report
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Save new ads to inbox and remember what was reported
         run: |
-          if [ -f remote_title.txt ]; then
-            gh issue create \
-              --title "$(cat remote_title.txt)" \
-              --body-file remote_body.txt
-          else
-            echo "No new relevant jobs today, no issue created."
+          mkdir -p inbox
+          if [ -f remote_body.txt ]; then
+            cp remote_body.txt "inbox/$(date -u +%Y%m%d-%H%M).md"
           fi
-
-      - name: Remember undated ads already reported
-        run: |
+          rm -f remote_title.txt remote_body.txt
           git config user.name "github-actions"
           git config user.email "github-actions@users.noreply.github.com"
-          git add local_seen.json || true
-          git commit -m "Update seen undated ads" || echo "nothing to commit"
+          git add inbox local_seen.json reported_urls.json || true
+          git commit -m "Scan $(date -u +%Y-%m-%d\ %H:%M)" || echo "nothing to commit"
+          git pull --rebase || true
           git push || echo "push skipped"

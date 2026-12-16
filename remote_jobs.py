@@ -341,6 +341,22 @@ def save_local_seen(seen):
     json.dump(sorted(seen)[-3000:], open(LOCAL_SEEN_FILE, "w", encoding="utf-8"))
 
 
+REPORTED_FILE = "reported_urls.json"
+
+
+def load_reported():
+    import json
+    try:
+        return set(json.load(open(REPORTED_FILE, encoding="utf-8")))
+    except Exception:
+        return set()
+
+
+def save_reported(urls):
+    import json
+    json.dump(sorted(urls)[-6000:], open(REPORTED_FILE, "w", encoding="utf-8"))
+
+
 # ---- extra sources (best effort, every one logs its own result) ----------------
 def fetch_workingnomads():
     r = requests.get("https://www.workingnomads.com/api/exposed_jobs/", headers=HEADERS, timeout=TIMEOUT)
@@ -566,12 +582,15 @@ def main():
     print("sources ->", ", ".join(status))
 
     local_seen = load_local_seen()
+    reported = load_reported()
     new_local = set()
     seen, buckets = set(), {("core", "ok"): [], ("core", "maybe"): [], ("side", "ok"): [],
                             ("ai", "ok"): [], ("local", "fit"): [], ("local", "other"): []}
     for j in all_jobs:
         if not j["url"] or j["url"] in seen:
             continue
+        if j["url"] in reported:
+            continue  # already sent in an earlier run
         if j["source"].startswith("Local"):
             if j["url"] in local_seen:
                 continue
@@ -627,8 +646,12 @@ def main():
                  "\n\nFiltered out: " + (", ".join(f"{k}: {v}" for k, v in STATS.items()) or "nothing"))
 
     save_local_seen(local_seen | new_local)
+    new_urls = {j["url"] for v in buckets.values() for j in v}
+    save_reported(reported | new_urls)
+    if total == 0:
+        return 0
     with open("remote_title.txt", "w", encoding="utf-8") as f:
-        f.write(f"Remote jobs {now.strftime('%Y-%m-%d')}: {total} new")
+        f.write(f"Remote jobs {now.strftime('%Y-%m-%d %H:%M')} UTC: {total} new")
     with open("remote_body.txt", "w", encoding="utf-8") as f:
         f.write("\n\n".join(parts))
     return 0
