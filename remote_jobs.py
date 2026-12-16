@@ -534,8 +534,16 @@ def fetch_firms():
         found = {}
         for m in re.finditer(r'<a\b[^>]*href="([^"#]+)"[^>]*>(.*?)</a>', html, re.S | re.I):
             text = strip_html(unescape(m.group(2)))
+            href = urljoin(page, unescape(m.group(1)))
+            path = href.split("://", 1)[-1].split("/", 1)[-1].lower()
+            if re.search(r"(^|/)(services?|platform|about|blog|industries|solutions|why-|resources|"
+                         r"news|case-stud|products?|contact|login)", path):
+                continue  # service / marketing pages, not openings
+            if not re.search(r"(job|career|apply|position|opening|opportunit|posting|hiring|"
+                             r"engineer|designer|analyst|drafter|technician)", path + " " + text.lower()):
+                continue
             if 4 < len(text) < 140 and (hits(CORE_RE, text.lower()) or FIRM_ROLE_RE.search(text)):
-                found[urljoin(page, unescape(m.group(1)))] = text
+                found[href] = text
         if not found:  # single posting pages or text-only career pages
             body = strip_html(unescape(html)).lower()
             if len(hits(CORE_RE, body)) >= 2 and re.search(r"(apply|position|responsibilit|qualification)", body):
@@ -579,6 +587,9 @@ def classify(j):
 
     if any(s in desc for s in SCAM_TERMS):
         return drop("scam signals")
+    if any(x in f"{j['company']} {j['title']}".lower() for x in (
+            "katapult group", "katapult financial", "community choice", "client success")):
+        return drop("not our field (Katapult the lender)")
     is_core = bool(hits(CORE_RE, head)) and not any(w in title for w in (
         " sales ", "business development", "marketing", "recruiter", "account executive",
         "developer", "software", "programmer", "devops", "full stack", "full-stack",
