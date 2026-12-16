@@ -20,7 +20,7 @@ TIMEOUT = 30
 CORE_TERMS = [
     "make ready", "make-ready", "pole loading", "o-calc", "ocalc", "katapult",
     "osp design", "outside plant", "joint use", "pole attachment", "osp designer",
-    "qgis", "arcgis", "gis analyst", "gis technician", "gis specialist",
+    "pole line", "spidacalc", "spida", "aerial design", "fiber design engineer",
 ]
 SIDE_TERMS = [
     "data entry", "virtual assistant", "administrative assistant", "admin assistant",
@@ -229,8 +229,7 @@ def fetch_wwr():
 
 
 TARGET_TERMS = ["make ready", "pole loading", "pole attachment", "o-calc", "katapult",
-                "joint use", "outside plant", "osp design", "qgis", "gis technician",
-                "gis analyst"]
+                "joint use", "outside plant", "osp design", "spidacalc", "make-ready engineer"]
 
 
 def fetch_targeted():
@@ -372,7 +371,8 @@ def fetch_workingnomads():
 
 WORKABLE_QUERIES = ["data entry", "virtual assistant", "administrative assistant", "chat support",
                     "email support", "customer support", "make ready", "pole loading",
-                    "outside plant", "OSP design", "GIS"]
+                    "outside plant", "OSP design", "joint use", "O-Calc", "Katapult",
+                    "pole attachment", "SPIDAcalc"]
 
 
 def fetch_workable():
@@ -488,7 +488,66 @@ def fetch_ats():
     return out
 
 
-FETCHERS = [fetch_remotive, fetch_remotive_support, fetch_remoteok, fetch_jobicy,
+
+# ---- career pages of OSP / make-ready / pole loading firms ---------------------
+# A firm that lists MRE / pole loading / OSP work right now has work: email it, even if
+# the opening is for US employees. Pages that fail to load are only logged.
+FIRM_PAGES = {
+    "Draftech": "https://draftech.com/careers",
+    "Fiber Construction Co": "https://fiberconstructioncompany.com/careers.html",
+    "TEP Group": "https://tepgroup.net/careers/",
+    "Engenuity Fiber": "https://www.engenuityfiber.com/career/osp-engineer-permit-specialist",
+    "Orbital Engineering": "https://www.yayremote.com/companies/orbital-engineering-inc",
+    "Bryler": "https://www.bryler.com/careers",
+    "Trylon": "https://www.trylon.com/careers",
+    "MobileMap": "https://mobilemap.llc/careers",
+    "Valhalla Industries": "https://valhallaindustriesinc.com/careers/",
+    "Celnet": "https://celnet.com/careers/",
+    "TESINC": "https://www.tesinc.co/careers",
+    "Thayer Wireless": "https://thayerwireless.com/careers/",
+    "Essentia": "https://essentia-inc.com/careers/",
+    "UNDC": "https://undc.com/careers/",
+    "GDS Associates": "https://www.gdsassociates.com/careers/",
+    "ISG": "https://www.isginc.com/careers",
+    "Katapult Engineering": "https://www.katapultengineering.com/careers",
+}
+FIRM_ROLE_RE = re.compile(r"(osp|outside plant|fiber|fibre|pole|make[- ]?ready|joint use|aerial)"
+                          r".{0,40}(design|engineer|analyst|specialist|technician|drafter|cad)"
+                          r"|(design|engineer|analyst|drafter).{0,40}"
+                          r"(osp|outside plant|pole|make[- ]?ready|joint use|aerial)", re.I)
+
+
+def fetch_firms():
+    from html import unescape
+    from urllib.parse import urljoin
+    out, ok, fails = [], 0, 0
+    for name, page in FIRM_PAGES.items():
+        try:
+            r = requests.get(page, headers=HEADERS, timeout=TIMEOUT)
+            r.raise_for_status()
+            html = r.text
+            ok += 1
+        except Exception as e:
+            fails += 1
+            print("firm page failed:", name, type(e).__name__, str(e)[:60])
+            continue
+        found = {}
+        for m in re.finditer(r'<a\b[^>]*href="([^"#]+)"[^>]*>(.*?)</a>', html, re.S | re.I):
+            text = strip_html(unescape(m.group(2)))
+            if 4 < len(text) < 140 and (hits(CORE_RE, text.lower()) or FIRM_ROLE_RE.search(text)):
+                found[urljoin(page, unescape(m.group(1)))] = text
+        if not found:  # single posting pages or text-only career pages
+            body = strip_html(unescape(html)).lower()
+            if len(hits(CORE_RE, body)) >= 2 and re.search(r"(apply|position|responsibilit|qualification)", body):
+                t = re.search(r"<title>(.*?)</title>", html, re.S | re.I)
+                found[page] = strip_html(unescape(t.group(1))) if t else name
+        for url, text in found.items():
+            out.append(job(text, name, "check on page", url, None, "", [], "Firm: " + name))
+    print(f"firm pages: {ok} loaded, {fails} failed, {len(out)} role links")
+    return out
+
+
+FETCHERS = [fetch_firms, fetch_remotive, fetch_remotive_support, fetch_remoteok, fetch_jobicy,
             fetch_wwr, fetch_targeted, fetch_workingnomads, fetch_workable,
             fetch_jobrack, fetch_ats]
 
@@ -520,13 +579,20 @@ def classify(j):
 
     if any(s in desc for s in SCAM_TERMS):
         return drop("scam signals")
+    is_core = bool(hits(CORE_RE, head)) and not any(w in title for w in (
+        " sales ", "business development", "marketing", "recruiter", "account executive",
+        "developer", "software", "programmer", "devops", "full stack", "full-stack",
+        "backend", "back-end", "frontend", "front-end", "data scientist", "head of",
+        "director", "vice president", "chief ", "sql", "database", "data analyst",
+        "data engineer", "analytics", "lineman", "technician", "foreman"))
+    # an MRE/PLA/OSP ad open only to US people still shows the firm has work: keep as a lead
     if any(r.search(desc) for r in US_RE):
-        return drop("US-only text")
+        return ("lead", "signal") if is_core else drop("US-only text")
     loc = loc_class(j["location"])
     if loc == "no":
-        return drop("location not open to him")
+        return ("lead", "signal") if is_core else drop("location not open to him")
     if US_TITLE_RE.search(j["title"]) or any(x in desc for x in US_TEXT_SIGNS):
-        return drop("US-only text")
+        return ("lead", "signal") if is_core else drop("US-only text")
     if any(b in head for b in BAD_TERMS):
         if loc not in ("ok", "eu"):
             return None
@@ -584,13 +650,18 @@ def main():
     local_seen = load_local_seen()
     reported = load_reported()
     new_local = set()
-    seen, buckets = set(), {("core", "ok"): [], ("core", "maybe"): [], ("side", "ok"): [],
+    seen, buckets = set(), {("core", "ok"): [], ("core", "maybe"): [], ("lead", "signal"): [],
+                            ("firm", "page"): [], ("side", "ok"): [],
                             ("ai", "ok"): [], ("local", "fit"): [], ("local", "other"): []}
     for j in all_jobs:
         if not j["url"] or j["url"] in seen:
             continue
         if j["url"] in reported:
             continue  # already sent in an earlier run
+        if j["source"].startswith("Firm"):
+            seen.add(j["url"])
+            buckets[("firm", "page")].append(j)
+            continue
         if j["source"].startswith("Local"):
             if j["url"] in local_seen:
                 continue
@@ -626,13 +697,15 @@ def main():
     titles = {
         ("core", "ok"): "Engineering/design, open worldwide",
         ("core", "maybe"): "Engineering/design, location unclear (check manually)",
+        ("lead", "signal"): "MRE / pole loading / OSP ads for US only: the firm has work, email the firm (outreach lead)",
+        ("firm", "page"): "Firm career pages that mention MRE / pole loading / OSP right now (outreach lead)",
         ("side", "ok"): "Easy remote work (chat, email, admin, data entry), open to him",
         ("ai", "ok"): "AI training / annotation gigs, open to him (check pay and platform first)",
         ("local", "fit"): "Skopje / North Macedonia, office, admin, support, engineering (check on-site vs remote)",
         ("local", "other"): "Skopje / North Macedonia, other (shop, hospitality, production...)",
     }
-    for key in [("core", "ok"), ("core", "maybe"), ("side", "ok"), ("ai", "ok"),
-                ("local", "fit"), ("local", "other")]:
+    for key in [("core", "ok"), ("core", "maybe"), ("lead", "signal"), ("firm", "page"),
+                ("side", "ok"), ("ai", "ok"), ("local", "fit"), ("local", "other")]:
         items = buckets[key][:12 if key == ("local", "other") else 25]
         if items:
             parts.append(f"## {titles[key]} ({len(buckets[key])})\n\n" + "\n".join(line(j) for j in items))
